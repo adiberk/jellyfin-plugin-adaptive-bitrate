@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Adaptive Bitrate</title>
+</head>
+<body>
+    <!-- Jellyfin 12 notes: the <script> must stay INSIDE this page div; load on "pageshow" (not "viewshow"). -->
+    <div id="adaptiveBitratePage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-checkbox,emby-button,emby-select" data-title="Adaptive Bitrate">
+        <div data-role="content">
+            <div class="content-primary">
+
+                <div class="verticalSection">
+                    <h2 class="sectionTitle">Adaptive Bitrate</h2>
+                    <p class="fieldDescription abr-intro">
+                        Shares your server's upload fairly between people watching from outside your home network.
+                        Each remote stream gets a maximum quality based on its device type (TV, tablet, phone, browser)
+                        and on how much upload is still free. Playback on your local network is never touched.
+                    </p>
+                </div>
+
+                <div id="abrBanners"></div>
+
+                <!-- ===================== Live status ===================== -->
+                <div class="verticalSection abr-card">
+                    <div class="abr-row abr-space">
+                        <h3 class="sectionTitle abr-nomargin">Status</h3>
+                        <span id="abrMode" class="abr-pill">Loading…</span>
+                    </div>
+
+                    <div class="abr-bar" aria-hidden="true"><div id="abrBarFill" class="abr-bar-fill"></div></div>
+                    <div id="abrBudgetText" class="abr-big">–</div>
+                    <div id="abrBudgetSub" class="fieldDescription"></div>
+
+                    <div class="abr-stats">
+                        <div><span id="abrStreamCount" class="abr-num">0</span><span class="fieldDescription">remote streams</span></div>
+                        <div><span id="abrTranscodes" class="abr-num">0</span><span class="fieldDescription">transcodes</span></div>
+                        <div><span id="abrPeak" class="abr-num">–</span><span class="fieldDescription">peak seen (Mbps)</span></div>
+                        <div><span id="abrBuffering" class="abr-num">0</span><span class="fieldDescription">stalls detected</span></div>
+                    </div>
+
+                    <h4 class="abr-subhead">Remote streams now</h4>
+                    <div id="abrStreams" class="abr-list"><div class="fieldDescription">No one is streaming remotely right now.</div></div>
+
+                    <h4 class="abr-subhead">Recent decisions</h4>
+                    <div id="abrDecisions" class="abr-list"><div class="fieldDescription">No remote playback since the server started.</div></div>
+
+                    <div id="abrPreemptionsBlock" class="hide">
+                        <h4 class="abr-subhead">Recently stopped streams (preemption)</h4>
+                        <div id="abrPreemptions" class="abr-list"></div>
+                    </div>
+
+                    <div id="abrCounters" class="fieldDescription abr-muted"></div>
+                </div>
+
+                <!-- ===================== Settings ===================== -->
+                <form class="adaptiveBitrateConfigForm" novalidate>
+
+                    <div class="verticalSection">
+                        <h3 class="sectionTitle">1. Your upload</h3>
+
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input type="checkbox" is="emby-checkbox" id="chkEnabled">
+                                <span>Enable Adaptive Bitrate</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">When off, every request passes through untouched and nothing is recorded.</div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtUploadMbps" label="Upload bandwidth (Mbps)" min="0" max="100000" step="0.1">
+                            <div class="fieldDescription">
+                                Your internet connection's <strong>upload</strong> speed — the number that limits remote streaming.
+                                Run any internet speed test from a device on the same network as the server and enter the upload result
+                                (or your plan's upload speed, whichever is lower). Leave at 0 until you know it: nothing is capped while it's 0.
+                                <span id="abrPeakHint"></span>
+                            </div>
+                        </div>
+
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtReservePercent" label="Keep free for other traffic (%)" min="0" max="90" step="1">
+                            <div class="fieldDescription">
+                                Share of the upload never handed to remote streams, so video calls, backups and browsing at home keep working.
+                                15% suits most homes; raise it if your household uploads a lot.
+                                <span id="abrShareable"></span>
+                            </div>
+                        </div>
+
+                        <div class="selectContainer">
+                            <select is="emby-select" id="selMode" label="Mode">
+                                <option value="enforce">Enforce caps</option>
+                                <option value="observe">Observe only (dry run)</option>
+                            </select>
+                            <div class="fieldDescription"><em>Observe only</em> records what would be capped without changing anything. Not sure yet? Choose it for a few days and watch “Recent decisions” above before enforcing.</div>
+                        </div>
+                    </div>
+
+                    <div class="verticalSection">
+                        <h3 class="sectionTitle">2. Quality per device type</h3>
+                        <p class="fieldDescription">
+                            <strong>Maximum</strong> is the best quality a device type gets when upload is free.
+                            <strong>Minimum</strong> is what it still gets when upload is busy (a new viewer is never refused).
+                            Pick a preset, then fine-tune if you like.
+                        </p>
+
+                        <div class="abr-presets">
+                            <button is="emby-button" type="button" class="raised abr-preset" data-preset="conservative"><span>Conservative</span></button>
+                            <button is="emby-button" type="button" class="raised abr-preset" data-preset="balanced"><span>Balanced</span></button>
+                            <button is="emby-button" type="button" class="raised abr-preset" data-preset="quality"><span>Quality</span></button>
+                        </div>
+                        <div id="abrPresetHint" class="fieldDescription">Conservative: up to ~15 Mbps upload. Balanced: 15–40 Mbps. Quality: 40 Mbps or more.</div>
+
+                        <div class="abr-grid">
+                            <div class="abr-grid-label">TV &amp; streaming boxes</div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtCeilingTv" label="Maximum (Mbps)" min="0.5" step="0.5"></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtFloorTv" label="Minimum (Mbps)" min="0" step="0.5"></div>
+
+                            <div class="abr-grid-label">Tablets</div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtCeilingTablet" label="Maximum (Mbps)" min="0.5" step="0.5"></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtFloorTablet" label="Minimum (Mbps)" min="0" step="0.5"></div>
+
+                            <div class="abr-grid-label">Phones</div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtCeilingPhone" label="Maximum (Mbps)" min="0.5" step="0.5"></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtFloorPhone" label="Minimum (Mbps)" min="0" step="0.5"></div>
+
+                            <div class="abr-grid-label">Web browsers &amp; desktop apps</div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtCeilingWeb" label="Maximum (Mbps)" min="0.5" step="0.5"></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="txtFloorWeb" label="Minimum (Mbps)" min="0" step="0.5"></div>
+                        </div>
+                        <div class="fieldDescription">
+                            Caps only ever <em>lower</em> quality. Jellyfin's own remote bitrate limits (server-wide and per user) still apply on top.
+                            Some third-party apps (e.g. Infuse) ignore server limits — set their quality in the app itself.
+                        </div>
+                    </div>
+
+                    <details class="verticalSection abr-advanced">
+                        <summary><h3 class="sectionTitle abr-summary-title">Advanced settings</h3></summary>
+
+                        <h4 class="abr-subhead">Unrecognised devices</h4>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input type="checkbox" is="emby-checkbox" id="chkTreatUnknownAsWeb">
+                                <span>Give unrecognised apps the web-browser limits</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">If off, unrecognised apps have no per-device maximum; only the shared upload limits them.</div>
+                        </div>
+
+                        <h4 class="abr-subhead">Transcoding</h4>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input type="checkbox" is="emby-checkbox" id="chkForceTranscodeOnOverflow">
+                                <span>When upload is full, force over-budget videos to transcode</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">Stops a cooperating app from direct-playing a file larger than its share. Costs CPU/GPU.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtMaxConcurrentTranscodes" label="Stop forcing transcodes above this many (0 = no limit)" min="0" max="100" step="1">
+                            <div class="fieldDescription">Protects your CPU/GPU: once this many videos are being re-encoded, the option above pauses.</div>
+                        </div>
+
+                        <h4 class="abr-subhead">Viewer priority &amp; preemption</h4>
+                        <p class="fieldDescription">
+                            Optional. Priorities only matter if you turn on preemption below. Higher number = more important.
+                            Everyone starts at the default priority, so this has no effect until you change it.
+                        </p>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtDefaultUserPriority" label="Default priority" min="-100" max="100" step="1">
+                        </div>
+                        <div id="userPriorityList" class="abr-userlist"></div>
+
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input type="checkbox" is="emby-checkbox" id="chkEnablePreemption">
+                                <span>Enable preemption</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription abr-warn-text">
+                                When the upload is full and a higher-priority viewer starts, <strong>stop</strong> a lower-priority viewer's stream
+                                to make room. Their player halts; when they press play again they get a lower quality. Use as a last resort.
+                            </div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtPreemptionMinPriorityGap" label="Required priority difference" min="1" max="100" step="1">
+                            <div class="fieldDescription">A stream can only be stopped by someone at least this much higher in priority.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtPreemptionCooldownSeconds" label="Don't stop the same device again within (seconds)" min="0" max="86400" step="1">
+                        </div>
+
+                        <h4 class="abr-subhead">Diagnostics log</h4>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label>
+                                <input type="checkbox" is="emby-checkbox" id="chkEnableTelemetry">
+                                <span>Keep a local diagnostics log</span>
+                            </label>
+                            <div class="fieldDescription checkboxFieldDescription">
+                                Writes decisions, periodic usage samples and "did the app obey its cap" checks to daily files in Jellyfin's
+                                data folder (<code>data/adaptive-bitrate/</code>). Includes user and device names. Stays on this server —
+                                nothing is ever sent anywhere. Useful for tuning or reporting a bug.
+                            </div>
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtTelemetryRetentionDays" label="Keep log files for (days, 0 = forever)" min="0" max="3650" step="1">
+                        </div>
+                        <div class="inputContainer">
+                            <input is="emby-input" type="number" id="txtTelemetryReconcileDelaySeconds" label="Check actual bitrate after (seconds)" min="2" max="600" step="1">
+                            <div class="fieldDescription">How long after a decision to compare a stream's real bitrate with its cap.</div>
+                        </div>
+                    </details>
+
+                    <div id="abrFormErrors" class="abr-banner abr-error hide" role="alert"></div>
+
+                    <button is="emby-button" type="submit" class="raised button-submit block">
+                        <span>Save</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <style>
+            #adaptiveBitratePage .abr-intro { margin-top: 0; }
+            #adaptiveBitratePage .abr-card { padding: 1em 1.2em; border-radius: 0.4em; background: rgba(128, 128, 128, 0.1); }
+            #adaptiveBitratePage .abr-row { display: flex; align-items: center; gap: 0.6em; flex-wrap: wrap; }
+            #adaptiveBitratePage .abr-space { justify-content: space-between; }
+            #adaptiveBitratePage .abr-nomargin { margin: 0; }
+            #adaptiveBitratePage .abr-pill { padding: 0.2em 0.8em; border-radius: 1em; font-size: 0.85em; font-weight: 600; background: rgba(128, 128, 128, 0.25); }
+            #adaptiveBitratePage .abr-pill.ok { background: rgba(82, 181, 75, 0.25); }
+            #adaptiveBitratePage .abr-pill.info { background: rgba(0, 164, 220, 0.25); }
+            #adaptiveBitratePage .abr-pill.warn { background: rgba(255, 165, 0, 0.3); }
+            #adaptiveBitratePage .abr-bar { margin-top: 1em; height: 0.8em; border-radius: 0.4em; overflow: hidden; background: rgba(128, 128, 128, 0.25); }
+            #adaptiveBitratePage .abr-bar-fill { height: 100%; width: 0; background: #00a4dc; transition: width 0.5s; }
+            #adaptiveBitratePage .abr-bar-fill.high { background: #e6a23c; }
+            #adaptiveBitratePage .abr-bar-fill.full { background: #d9534f; }
+            #adaptiveBitratePage .abr-big { font-size: 1.3em; font-weight: 600; margin-top: 0.4em; }
+            #adaptiveBitratePage .abr-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7em, 1fr)); gap: 0.6em; margin: 1em 0; }
+            #adaptiveBitratePage .abr-stats > div { display: flex; flex-direction: column; }
+            #adaptiveBitratePage .abr-num { font-size: 1.4em; font-weight: 600; }
+            #adaptiveBitratePage .abr-subhead { margin: 1.2em 0 0.4em; }
+            #adaptiveBitratePage .abr-list > .abr-item { padding: 0.6em 0; border-bottom: 1px solid rgba(128, 128, 128, 0.2); }
+            #adaptiveBitratePage .abr-item-title { font-weight: 600; overflow-wrap: anywhere; }
+            #adaptiveBitratePage .abr-item-sub { opacity: 0.75; font-size: 0.9em; overflow-wrap: anywhere; }
+            #adaptiveBitratePage .abr-minibar { height: 0.35em; border-radius: 0.2em; background: rgba(128, 128, 128, 0.25); margin-top: 0.4em; position: relative; overflow: hidden; }
+            #adaptiveBitratePage .abr-minibar > span { position: absolute; left: 0; top: 0; bottom: 0; background: #00a4dc; }
+            #adaptiveBitratePage .abr-minibar > span.over { background: #d9534f; }
+            #adaptiveBitratePage .abr-tag { display: inline-block; padding: 0 0.5em; margin: 0.2em 0.3em 0 0; border-radius: 0.3em; font-size: 0.8em; background: rgba(128, 128, 128, 0.25); }
+            #adaptiveBitratePage .abr-tag.warn { background: rgba(255, 165, 0, 0.3); }
+            #adaptiveBitratePage .abr-tag.bad { background: rgba(217, 83, 79, 0.35); }
+            #adaptiveBitratePage .abr-muted { margin-top: 1em; opacity: 0.7; }
+            #adaptiveBitratePage .abr-banner { padding: 0.8em 1em; margin: 0 0 1em; border-radius: 0.3em; border-left: 0.3em solid #00a4dc; background: rgba(0, 164, 220, 0.12); }
+            #adaptiveBitratePage .abr-banner.abr-warning { border-left-color: #e6a23c; background: rgba(255, 165, 0, 0.14); }
+            #adaptiveBitratePage .abr-banner.abr-error { border-left-color: #d9534f; background: rgba(217, 83, 79, 0.14); }
+            #adaptiveBitratePage .abr-banner ul { margin: 0.3em 0 0; padding-left: 1.2em; }
+            #adaptiveBitratePage .abr-presets { display: flex; flex-wrap: wrap; gap: 0.5em; margin: 0.5em 0; }
+            #adaptiveBitratePage .abr-presets .emby-button { margin: 0; flex: 1 1 8em; }
+            #adaptiveBitratePage .abr-grid { display: grid; grid-template-columns: minmax(8em, 1.2fr) 1fr 1fr; gap: 0 1em; align-items: end; margin-top: 1em; }
+            #adaptiveBitratePage .abr-grid-label { padding-bottom: 1.6em; font-weight: 600; }
+            #adaptiveBitratePage .abr-advanced > summary { cursor: pointer; margin: 1.5em 0 0.5em; }
+            #adaptiveBitratePage .abr-summary-title { display: inline; }
+            #adaptiveBitratePage .abr-warn-text { color: #e6a23c; }
+            #adaptiveBitratePage .abr-invalid { outline: 2px solid #d9534f; }
+            @media (max-width: 40em) {
+                #adaptiveBitratePage .abr-grid { grid-template-columns: 1fr 1fr; }
+                #adaptiveBitratePage .abr-grid-label { grid-column: 1 / -1; padding: 0.6em 0 0; }
+            }
+        </style>
+
+        <script type="text/javascript">
+            (function () {
+                'use strict';
+
+                var pluginId = '8fad7992-f26f-488a-a2bc-7609b6617954';
+                var MBPS = 1000000;
+                var statsTimer = null;
+                var lastKnownUserPriorities = [];
+                var page = document.getElementById('adaptiveBitratePage');
+
+                var CLASSES = ['Tv', 'Tablet', 'Phone', 'Web'];
+                var CLASS_LABELS = { Tv: 'TV', Tablet: 'Tablet', Phone: 'Phone', Web: 'Web browser', Unknown: 'Unrecognised app' };
+
+                // Presets fill the fields only; values are Mbps. Balanced equals the shipped defaults.
+                var PRESETS = {
+                    conservative: { reserve: 20, Tv: [8, 3], Tablet: [5, 2], Phone: [3, 1], Web: [5, 1.5] },
+                    balanced: { reserve: 15, Tv: [15, 4], Tablet: [8, 3], Phone: [5, 1.5], Web: [8, 2] },
+                    quality: { reserve: 10, Tv: [25, 6], Tablet: [12, 4], Phone: [8, 2], Web: [15, 3] }
+                };
+
+                function $(id) { return page.querySelector('#' + id); }
+
+                function toMbps(bps) { return Math.round((bps || 0) / (MBPS / 10)) / 10; }
+
+                function toBps(mbps) { return Math.round(Number(mbps) * MBPS); }
+
+                function num(id) { var v = parseFloat($(id).value); return isNaN(v) ? null : v; }
+
+                function int(id, fallback) { var v = parseInt($(id).value, 10); return isNaN(v) ? fallback : v; }
+
+                function esc(text) {
+                    var div = document.createElement('div');
+                    div.textContent = text == null ? '' : String(text);
+                    return div.innerHTML;
+                }
+
+                function ago(iso) {
+                    if (!iso) { return ''; }
+                    var s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+                    if (s < 60) { return s + 's ago'; }
+                    if (s < 3600) { return Math.round(s / 60) + ' min ago'; }
+                    if (s < 86400) { return Math.round(s / 3600) + ' h ago'; }
+                    return Math.round(s / 86400) + ' d ago';
+                }
+
+                // ------------------------------------------------------------------ settings
+
+                function parseUserPriorities(entries) {
+                    var map = {};
+                    (entries || []).forEach(function (entry) {
+                        var eq = entry.lastIndexOf('=');
+                        if (eq <= 0) { return; }
+                        var id = entry.slice(0, eq).trim().toLowerCase().replace(/-/g, '');
+                        var val = parseInt(entry.slice(eq + 1).trim(), 10);
+                        if (id && !isNaN(val)) { map[id] = val; }
+                    });
+                    return map;
+                }
+
+                function renderUserPriorityRows(users, storedMap, defaultPriority) {
+                    var html = '';
+                    (users || []).forEach(function (user) {
+                        var key = String(user.Id).toLowerCase().replace(/-/g, '');
+                        var val = storedMap[key] != null ? storedMap[key] : defaultPriority;
+                        html += '<div class="inputContainer"><input is="emby-input" type="number" step="1" min="-100" max="100" data-userid="' +
+                            esc(user.Id) + '" label="' + esc(user.Name) + '" value="' + esc(val) + '"></div>';
+                    });
+                    $('userPriorityList').innerHTML = html;
+                }
+
+                function buildUserPriorities(defaultPriority) {
+                    var inputs = page.querySelectorAll('#userPriorityList input[data-userid]');
+                    if (inputs.length === 0) { return lastKnownUserPriorities.slice(); }
+                    var out = [];
+                    inputs.forEach(function (input) {
+                        var val = parseInt(input.value, 10);
+                        if (!isNaN(val) && val !== defaultPriority) {
+                            out.push(input.getAttribute('data-userid') + '=' + val);
+                        }
+                    });
+                    return out;
+                }
+
+                function loadUserPriorityList(config) {
+                    lastKnownUserPriorities = (config.UserPriorities || []).slice();
+                    var storedMap = parseUserPriorities(config.UserPriorities);
+                    ApiClient.getUsers().then(function (users) {
+                        renderUserPriorityRows(users, storedMap, config.DefaultUserPriority);
+                    }).catch(function () {
+                        // Keep stored priorities untouched if the user list can't be loaded.
+                    });
+                }
+
+                function populate(config) {
+                    $('chkEnabled').checked = config.Enabled;
+                    $('selMode').value = config.ObserveOnly ? 'observe' : 'enforce';
+                    $('txtUploadMbps').value = toMbps(config.UploadBudgetBps);
+                    $('txtReservePercent').value = config.ReservePercent;
+                    CLASSES.forEach(function (c) {
+                        $('txtCeiling' + c).value = toMbps(config['Ceiling' + c + 'Bps']);
+                        $('txtFloor' + c).value = toMbps(config['Floor' + c + 'Bps']);
+                    });
+                    $('chkTreatUnknownAsWeb').checked = config.TreatUnknownAsWeb;
+                    $('chkForceTranscodeOnOverflow').checked = config.ForceTranscodeOnOverflow;
+                    $('txtMaxConcurrentTranscodes').value = config.MaxConcurrentTranscodes;
+                    $('txtDefaultUserPriority').value = config.DefaultUserPriority;
+                    $('chkEnablePreemption').checked = config.EnablePreemption;
+                    $('txtPreemptionMinPriorityGap').value = config.PreemptionMinPriorityGap;
+                    $('txtPreemptionCooldownSeconds').value = config.PreemptionCooldownSeconds;
+                    $('chkEnableTelemetry').checked = config.EnableTelemetry;
+                    $('txtTelemetryRetentionDays').value = config.TelemetryRetentionDays;
+                    $('txtTelemetryReconcileDelaySeconds').value = config.TelemetryReconcileDelaySeconds;
+                    updateDerivedHints();
+                    updateDependentFields();
+                }
+
+                function buildConfig(base) {
+                    var defaultPriority = int('txtDefaultUserPriority', 0);
+                    var config = Object.assign({}, base || {}, {
+                        Enabled: $('chkEnabled').checked,
+                        ObserveOnly: $('selMode').value === 'observe',
+                        UploadBudgetBps: toBps(num('txtUploadMbps') || 0),
+                        ReservePercent: int('txtReservePercent', 15),
+                        TreatUnknownAsWeb: $('chkTreatUnknownAsWeb').checked,
+                        ForceTranscodeOnOverflow: $('chkForceTranscodeOnOverflow').checked,
+                        MaxConcurrentTranscodes: int('txtMaxConcurrentTranscodes', 0),
+                        DefaultUserPriority: defaultPriority,
+                        UserPriorities: buildUserPriorities(defaultPriority),
+                        EnablePreemption: $('chkEnablePreemption').checked,
+                        PreemptionMinPriorityGap: int('txtPreemptionMinPriorityGap', 1),
+                        PreemptionCooldownSeconds: int('txtPreemptionCooldownSeconds', 300),
+                        EnableTelemetry: $('chkEnableTelemetry').checked,
+                        TelemetryRetentionDays: int('txtTelemetryRetentionDays', 14),
+                        TelemetryReconcileDelaySeconds: int('txtTelemetryReconcileDelaySeconds', 10)
+                    });
+                    CLASSES.forEach(function (c) {
+                        config['Ceiling' + c + 'Bps'] = toBps(num('txtCeiling' + c));
+                        config['Floor' + c + 'Bps'] = toBps(num('txtFloor' + c));
+                    });
+                    return config;
+                }
+
+                // Returns a list of human-readable problems; marks offending inputs.
+                function validate() {
+                    var errors = [];
+                    page.querySelectorAll('.abr-invalid').forEach(function (el) { el.classList.remove('abr-invalid'); });
+
+                    function bad(id, message) {
+                        $(id).classList.add('abr-invalid');
+                        errors.push(message);
+                    }
+
+                    function range(id, label, min, max, required) {
+                        var v = num(id);
+                        if (v === null) {
+                            if (required) { bad(id, label + ' is required.'); }
+                            return null;
+                        }
+                        if (v < min || v > max) { bad(id, label + ' must be between ' + min + ' and ' + max + '.'); }
+                        return v;
+                    }
+
+                    range('txtUploadMbps', 'Upload bandwidth', 0, 100000, true);
+                    range('txtReservePercent', 'Keep free (%)', 0, 90, true);
+                    CLASSES.forEach(function (c) {
+                        var label = CLASS_LABELS[c];
+                        var max = range('txtCeiling' + c, label + ' maximum', 0.5, 1000, true);
+                        var min = range('txtFloor' + c, label + ' minimum', 0, 1000, true);
+                        if (max !== null && min !== null && min > max) {
+                            bad('txtFloor' + c, label + ' minimum (' + min + ') can’t be higher than its maximum (' + max + ').');
+                        }
+                    });
+                    range('txtMaxConcurrentTranscodes', 'Transcode limit', 0, 100, true);
+                    range('txtDefaultUserPriority', 'Default priority', -100, 100, true);
+                    range('txtPreemptionMinPriorityGap', 'Required priority difference', 1, 100, true);
+                    range('txtPreemptionCooldownSeconds', 'Preemption cooldown', 0, 86400, true);
+                    range('txtTelemetryRetentionDays', 'Log retention', 0, 3650, true);
+                    range('txtTelemetryReconcileDelaySeconds', 'Bitrate check delay', 2, 600, true);
+
+                    var box = $('abrFormErrors');
+                    if (errors.length) {
+                        box.innerHTML = '<strong>Please fix before saving:</strong><ul>' +
+                            errors.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul>';
+                        box.classList.remove('hide');
+                        if (page.querySelector('.abr-advanced .abr-invalid')) { page.querySelector('.abr-advanced').open = true; }
+                    } else {
+                        box.classList.add('hide');
+                        box.innerHTML = '';
+                    }
+                    return errors;
+                }
+
+                function applyPreset(name) {
+                    var p = PRESETS[name];
+                    if (!p) { return; }
+                    $('txtReservePercent').value = p.reserve;
+                    CLASSES.forEach(function (c) {
+                        $('txtCeiling' + c).value = p[c][0];
+                        $('txtFloor' + c).value = p[c][1];
+                    });
+                    updateDerivedHints();
+                    $('abrPresetHint').textContent = 'Applied the ' + name + ' preset — press Save to keep it.';
+                }
+
+                function suggestedPreset(uploadMbps) {
+                    if (!uploadMbps) { return null; }
+                    if (uploadMbps < 15) { return 'conservative'; }
+                    if (uploadMbps < 40) { return 'balanced'; }
+                    return 'quality';
+                }
+
+                function updateDerivedHints() {
+                    var upload = num('txtUploadMbps') || 0;
+                    var reserve = Math.min(90, Math.max(0, int('txtReservePercent', 15)));
+                    $('abrShareable').textContent = upload > 0
+                        ? 'That leaves ' + (Math.round(upload * (100 - reserve)) / 100) + ' Mbps to share between remote viewers.'
+                        : '';
+                    var s = suggestedPreset(upload);
+                    page.querySelectorAll('.abr-preset').forEach(function (b) {
+                        b.classList.toggle('button-submit', b.getAttribute('data-preset') === s);
+                    });
+                }
+
+                function updateDependentFields() {
+                    var on = $('chkEnablePreemption').checked;
+                    $('txtPreemptionMinPriorityGap').disabled = !on;
+                    $('txtPreemptionCooldownSeconds').disabled = !on;
+                    var tel = $('chkEnableTelemetry').checked;
+                    $('txtTelemetryRetentionDays').disabled = !tel;
+                    $('txtTelemetryReconcileDelaySeconds').disabled = !tel;
+                }
+
+                function onSubmit(e) {
+                    e.preventDefault();
+                    if (validate().length) { return false; }
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (current) {
+                        return ApiClient.updatePluginConfiguration(pluginId, buildConfig(current));
+                    }).then(function (result) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                        fetchStats();
+                    }).catch(function () {
+                        Dashboard.hideLoadingMsg();
+                        Dashboard.alert({ message: 'Saving failed. Check the server log and try again.' });
+                    });
+                    return false;
+                }
+
+                // ------------------------------------------------------------------ dashboard
+
+                var MODE_TEXT = {
+                    Enforcing: ['Enforcing', 'ok'],
+                    ObserveOnly: ['Observe only', 'info'],
+                    NeedsSetup: ['Setup needed', 'warn'],
+                    Disabled: ['Off', '']
+                };
+
+                var REASON_TEXT = {
+                    DeviceMaximum: function (d) { return (CLASS_LABELS[d.DeviceClass] || d.DeviceClass) + ' maximum'; },
+                    SharedUpload: function () { return 'limited by remaining upload'; },
+                    MinimumGuaranteed: function (d) { return 'upload full — given the ' + (CLASS_LABELS[d.DeviceClass] || d.DeviceClass) + ' minimum'; },
+                    JellyfinLimit: function () { return 'Jellyfin’s own remote bitrate limit'; }
+                };
+
+                function banner(kind, html) {
+                    return '<div class="abr-banner abr-' + kind + '">' + html + '</div>';
+                }
+
+                function renderBanners(data) {
+                    var html = '';
+                    if (data.Mode === 'NeedsSetup') {
+                        html += banner('warning', '<strong>Almost there:</strong> enter your upload bandwidth below. Until then nothing is capped; ' +
+                            '“Recent decisions” shows what <em>would</em> happen using the per-device maximums.');
+                    } else if (data.Mode === 'ObserveOnly') {
+                        html += banner('info', '<strong>Observe only:</strong> decisions are recorded but not applied. Switch Mode to “Enforce caps” when you’re happy.');
+                    } else if (data.Mode === 'Disabled') {
+                        html += banner('info', 'Adaptive Bitrate is switched off. All playback is untouched.');
+                    }
+
+                    var issues = (data.Issues || []).filter(function (i) { return i.Field !== 'UploadBudgetBps' || data.Mode !== 'NeedsSetup'; });
+                    if (issues.length) {
+                        var anyError = issues.some(function (i) { return i.Severity === 'Error'; });
+                        html += banner(anyError ? 'error' : 'warning', '<strong>Check your settings:</strong><ul>' +
+                            issues.map(function (i) { return '<li>' + esc(i.Message) + '</li>'; }).join('') + '</ul>');
+                    }
+
+                    if (data.FailureCount > 0) {
+                        html += banner('error', '<strong>' + data.FailureCount + ' internal error(s)</strong> since the server started (last ' + esc(ago(data.LastFailureUtc)) +
+                            ': ' + esc(data.LastFailure) + '). Playback continued normally each time. Check the Jellyfin log for “AdaptiveBitrate”.');
+                    }
+
+                    if (data.UntrustedProxySeenUtc) {
+                        html += banner('warning', '<strong>Reverse proxy not trusted:</strong> requests from <code>' + esc(data.UntrustedProxyAddress) +
+                            '</code> carry an X-Forwarded-For header, but that address isn’t in Dashboard → Networking → Known proxies. ' +
+                            'Jellyfin (and this plugin) therefore treat those viewers as local and don’t cap them. Add your proxy’s address to Known proxies.');
+                    }
+
+                    $('abrBanners').innerHTML = html;
+                }
+
+                function renderStatus(data) {
+                    var mode = MODE_TEXT[data.Mode] || [data.Mode, ''];
+                    var pill = $('abrMode');
+                    pill.textContent = mode[0];
+                    pill.className = 'abr-pill ' + mode[1];
+
+                    var fill = $('abrBarFill');
+                    if (data.UploadConfigured && data.BudgetBps > 0) {
+                        var pct = Math.min(100, Math.round(data.UsedBps / data.BudgetBps * 100));
+                        fill.style.width = pct + '%';
+                        fill.className = 'abr-bar-fill' + (pct >= 100 ? ' full' : pct >= 80 ? ' high' : '');
+                        $('abrBudgetText').textContent = toMbps(data.UsedBps) + ' of ' + toMbps(data.BudgetBps) + ' Mbps in use (' + pct + '%)';
+                        $('abrBudgetSub').textContent = 'Upload ' + toMbps(data.UploadBps) + ' Mbps, ' + data.ReservePercent + '% kept free for other traffic. ' +
+                            (data.RemainingBps >= 0 ? toMbps(data.RemainingBps) + ' Mbps available for the next viewer.' : 'Over budget by ' + toMbps(-data.RemainingBps) + ' Mbps.');
+                    } else {
+                        fill.style.width = '0';
+                        $('abrBudgetText').textContent = toMbps(data.UsedBps) + ' Mbps in use';
+                        $('abrBudgetSub').textContent = 'Upload bandwidth not set.';
+                    }
+
+                    $('abrStreamCount').textContent = (data.Streams || []).length;
+                    $('abrTranscodes').textContent = data.ActiveTranscodes + (data.MaxConcurrentTranscodes > 0 ? ' / ' + data.MaxConcurrentTranscodes : '');
+                    $('abrPeak').textContent = data.PeakUsedBps > 0 ? toMbps(data.PeakUsedBps) : '–';
+                    $('abrBuffering').textContent = data.BufferingIncidents || 0;
+                    $('abrCounters').textContent = 'Since server start (' + ago(data.SinceUtc) + '): ' + data.RemoteRequests + ' remote and ' +
+                        data.LocalRequests + ' local playback requests. Local ones are never touched. ' +
+                        (data.TelemetryEnabled ? 'Diagnostics log: on.' : 'Diagnostics log: off.');
+                    $('abrPeakHint').textContent = data.PeakUsedBps > 0
+                        ? 'Highest remote streaming seen since the server started: ' + toMbps(data.PeakUsedBps) + ' Mbps — your upload is at least this.'
+                        : '';
+                }
+
+                function renderStreams(data) {
+                    var html = '';
+                    (data.Streams || []).forEach(function (s) {
+                        var granted = s.GrantedBps;
+                        var pct = granted ? Math.min(100, Math.round(s.CurrentBps / granted * 100)) : 0;
+                        var tags = '<span class="abr-tag">' + esc(CLASS_LABELS[s.DeviceClass] || s.DeviceClass) + '</span>' +
+                            '<span class="abr-tag">' + esc(s.PlayMethod || (s.IsTranscode ? 'Transcode' : 'Direct')) + '</span>';
+                        if (s.Priority) { tags += '<span class="abr-tag">priority ' + esc(s.Priority) + '</span>'; }
+                        if (s.IsPaused) { tags += '<span class="abr-tag">paused</span>'; }
+                        if (s.IsStalled) { tags += '<span class="abr-tag warn">possibly buffering</span>'; }
+                        if (s.GrantEnforced === false) { tags += '<span class="abr-tag">not enforced</span>'; }
+                        if (s.ExceedsGrant) { tags += '<span class="abr-tag bad">above its cap — app may ignore server limits</span>'; }
+
+                        html += '<div class="abr-item">' +
+                            '<div class="abr-item-title">' + esc(s.UserName || 'Unknown user') + ' · ' + esc(s.Client || '') + (s.DeviceName ? ' (' + esc(s.DeviceName) + ')' : '') + '</div>' +
+                            '<div class="abr-item-sub">' + esc(s.ItemName || '') + '</div>' +
+                            '<div class="abr-item-sub">' + toMbps(s.CurrentBps) + ' Mbps now' + (granted ? ' · cap ' + toMbps(granted) + ' Mbps' : ' · no cap recorded') + '</div>' +
+                            (granted ? '<div class="abr-minibar"><span class="' + (s.ExceedsGrant ? 'over' : '') + '" style="width:' + pct + '%"></span></div>' : '') +
+                            '<div>' + tags + '</div>' +
+                            '</div>';
+                    });
+                    $('abrStreams').innerHTML = html || '<div class="fieldDescription">No one is streaming remotely right now.</div>';
+                }
+
+                function renderDecisions(data) {
+                    var decisions = (data.RecentDecisions || []).slice().reverse().slice(0, 10);
+                    var html = '';
+                    decisions.forEach(function (d) {
+                        var reason = (REASON_TEXT[d.Reason] || function () { return d.Reason; })(d);
+                        var asked = d.ClientRequestedBps && d.ClientRequestedBps <= d.CapBps ? ' (the app asked for this or less)' : '';
+                        var verb = d.Enforced ? 'Capped at ' : 'Would cap at ';
+                        var tags = '';
+                        if (!d.Enforced) { tags += '<span class="abr-tag">not enforced</span>'; }
+                        if (d.Contention) { tags += '<span class="abr-tag warn">upload full</span>'; }
+                        if (d.Preempted > 0) { tags += '<span class="abr-tag bad">' + (d.Enforced ? 'stopped ' : 'would stop ') + d.Preempted + ' stream(s)</span>'; }
+                        html += '<div class="abr-item">' +
+                            '<div class="abr-item-title">' + verb + toMbps(d.CapBps) + ' Mbps — ' + esc(d.UserName || 'unknown user') + ' · ' + esc(d.Client || CLASS_LABELS[d.DeviceClass] || '') + '</div>' +
+                            '<div class="abr-item-sub">' + esc(ago(d.TsUtc)) + ' · ' + esc(reason) + asked +
+                            (d.RemainingBps != null ? ' · ' + toMbps(Math.max(0, d.RemainingBps)) + ' Mbps was free' : '') + '</div>' +
+                            (tags ? '<div>' + tags + '</div>' : '') +
+                            '</div>';
+                    });
+                    $('abrDecisions').innerHTML = html || '<div class="fieldDescription">No remote playback since the server started.</div>';
+
+                    var pre = (data.RecentPreemptions || []).slice().reverse().slice(0, 10);
+                    $('abrPreemptionsBlock').classList.toggle('hide', !(data.PreemptionEnabled || pre.length));
+                    $('abrPreemptions').innerHTML = pre.map(function (p) {
+                        return '<div class="abr-item"><div class="abr-item-title">Stopped ' + esc(p.VictimUser || p.VictimDeviceId) + ' (priority ' + esc(p.VictimPriority) +
+                            ') for ' + esc(p.ForUser || p.ForDeviceId) + ' (priority ' + esc(p.ForPriority) + ')</div><div class="abr-item-sub">' +
+                            esc(ago(p.TsUtc)) + ' · freed ' + toMbps(p.FreedBps) + ' Mbps</div></div>';
+                    }).join('') || '<div class="fieldDescription">None.</div>';
+                }
+
+                function renderStats(data) {
+                    renderBanners(data);
+                    renderStatus(data);
+                    renderStreams(data);
+                    renderDecisions(data);
+                }
+
+                function fetchStats() {
+                    ApiClient.getJSON(ApiClient.getUrl('AdaptiveBitrate/Stats')).then(renderStats).catch(function () {
+                        $('abrMode').textContent = 'Status unavailable';
+                        $('abrMode').className = 'abr-pill warn';
+                    });
+                }
+
+                function startStats() {
+                    if (statsTimer) { return; }
+                    fetchStats();
+                    statsTimer = setInterval(fetchStats, 4000);
+                }
+
+                function stopStats() {
+                    if (statsTimer) {
+                        clearInterval(statsTimer);
+                        statsTimer = null;
+                    }
+                }
+
+                // ------------------------------------------------------------------ wiring
+
+                page.addEventListener('pageshow', function () {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                        populate(config);
+                        loadUserPriorityList(config);
+                        Dashboard.hideLoadingMsg();
+                    }).catch(function () {
+                        Dashboard.hideLoadingMsg();
+                    });
+                    startStats();
+                });
+
+                page.addEventListener('pagehide', stopStats);
+                page.addEventListener('viewhide', stopStats);
+
+                page.querySelector('form.adaptiveBitrateConfigForm').addEventListener('submit', onSubmit);
+                page.querySelectorAll('.abr-preset').forEach(function (b) {
+                    b.addEventListener('click', function () { applyPreset(b.getAttribute('data-preset')); });
+                });
+                ['txtUploadMbps', 'txtReservePercent'].forEach(function (id) { $(id).addEventListener('input', updateDerivedHints); });
+                ['chkEnablePreemption', 'chkEnableTelemetry'].forEach(function (id) { $(id).addEventListener('change', updateDependentFields); });
+            })();
+        </script>
+    </div>
+</body>
+</html>

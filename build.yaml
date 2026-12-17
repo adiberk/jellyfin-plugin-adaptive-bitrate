@@ -1,0 +1,26 @@
+---
+# jprm metadata (https://github.com/oddstr13/jellyfin-plugin-repository-manager).
+# The GUID must never change: it identifies the plugin and its saved settings.
+name: "Adaptive Bitrate"
+guid: "8fad7992-f26f-488a-a2bc-7609b6617954"
+version: "1.0.0.0"
+targetAbi: "12.0.0.0"
+framework: "net10.0"
+overview: "Share your upload fairly between remote viewers: per-device quality caps that adapt to live upload headroom."
+description: >
+  Caps the maximum bitrate of each remote (outside your network) stream based on its device type
+  (TV, tablet, phone, web browser) and on how much of your server's upload is still free, so one
+  viewer can't starve the others. Local playback is never touched. Includes a live status view,
+  an observe-only (dry run) mode, optional viewer priorities with opt-in preemption, and respects
+  Jellyfin's own remote bitrate limits. Caps rely on the client honouring the server's limits;
+  apps that ignore them (e.g. some third-party players) need their own quality setting.
+category: "General"
+owner: "adiberk"
+artifacts:
+  - "Jellyfin.Plugin.AdaptiveBitrate.dll"
+changelog: >
+  1.0.0.0: First public release. Per-device quality caps that adapt to live upload headroom; Off /
+  Observe only / Enforce modes (nothing is capped until you enter your upload); presets; reserve for
+  household traffic; live status view with plain-language decisions and warnings; respects Jellyfin's
+  server-wide and per-user remote bitrate limits; detects an untrusted reverse proxy; optional viewer
+  priorities, preemption and local diagnostics log.

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jellyfin.Plugin.AdaptiveBitrate/Jellyfin.Plugin.AdaptiveBitrate.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jellyfin.Plugin.AdaptiveBitrate.Tests/Jellyfin.Plugin.AdaptiveBitrate.Tests.csproj" />
+  </Folder>
+</Solution>

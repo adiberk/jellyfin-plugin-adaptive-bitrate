@@ -1,0 +1,83 @@
+# On a version tag (e.g. v1.0.0.0): build, zip, checksum, attach to a GitHub release, and add the version to
+# manifest.json on the "manifest" branch. Users add this URL as a plugin repository in Jellyfin:
+#   https://raw.githubusercontent.com/<owner>/<repo>/manifest/manifest.json
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)publish, e.g. v1.0.0.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install pyyaml
+
+      - name: Check tag matches build.yaml version
+        run: |
+          VERSION=$(python3 scripts/plugin_manifest.py version)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          test "v$VERSION" = "$TAG" || { echo "Tag $TAG does not match build.yaml version $VERSION"; exit 1; }
+
+      - name: Build and test
+        run: |
+          dotnet test Jellyfin.Plugin.AdaptiveBitrate.slnx -c Release
+          dotnet publish src/Jellyfin.Plugin.AdaptiveBitrate -c Release -o publish \
+            -p:Version=$VERSION -p:AssemblyVersion=$VERSION -p:FileVersion=$VERSION
+
+      - name: Package
+        run: |
+          mkdir -p artifacts/zip
+          cp publish/Jellyfin.Plugin.AdaptiveBitrate.dll artifacts/zip/
+          python3 scripts/plugin_manifest.py meta --out artifacts/zip/meta.json
+          ZIP="adaptive-bitrate_${VERSION}.zip"
+          (cd artifacts/zip && zip -X -j "../$ZIP" Jellyfin.Plugin.AdaptiveBitrate.dll meta.json)
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+          echo "MD5=$(md5sum "artifacts/$ZIP" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Adaptive Bitrate ${{ env.VERSION }}
+          body_path: CHANGELOG.md
+          files: artifacts/${{ env.ZIP }}
+
+      - name: Update manifest branch
+        run: |
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ZIP}"
+          cp scripts/plugin_manifest.py build.yaml "$RUNNER_TEMP/"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin manifest >/dev/null; then
+            git fetch origin manifest && git switch manifest
+          else
+            git switch --orphan manifest && git rm -rfq . || true
+          fi
+          python3 "$RUNNER_TEMP/plugin_manifest.py" --build-yaml "$RUNNER_TEMP/build.yaml" manifest \
+            --manifest manifest.json --source-url "$URL" --checksum "$MD5"
+          git add manifest.json
+          git commit -m "Add ${VERSION} to plugin manifest"
+          git push origin manifest

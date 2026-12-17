@@ -1,0 +1,11 @@
+bin/
+obj/
+TestResults/
+artifacts/
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+*.zip
+__pycache__/
